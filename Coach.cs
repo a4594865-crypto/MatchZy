@@ -34,6 +34,7 @@ public partial class MatchZy
     private CCSGameRulesProxy? _cachedCoachGameRulesProxy = null;
     private string _lastCoachSpawnsMap = "";
 
+#pragma warning disable CS0618
     private ConVar? _cvCoachMpFreezeTime = null;
     private ConVar? _cvSuicidePenalty = null;
     private ConVar? _cvKillDefault = null;
@@ -43,6 +44,7 @@ public partial class MatchZy
     private ConVar? _cvSpecFreezeTime = null;
     private ConVar? _cvSpecFreezeTimeLock = null;
     private ConVar? _cvSpecFreezeDeathanim = null;
+#pragma warning restore CS0618
 
     private Action? _enforceSpawnsAction;
     private Action? _enforceTeammateColorsAction;
@@ -202,6 +204,13 @@ public partial class MatchZy
     {
         coachKillTimer?.Kill();
         coachKillTimer = null;
+
+        // 無論場上有沒有教練，5v5 每回合都執行一次雷達防撞色（取代 RadarColorFix）
+        if (!IsWingmanMode())
+        {
+            AddTimer(0.3f, _enforceTeammateColorsAction ??= EnforceCompetitiveTeammateColors);
+        }
+
         HashSet<CCSPlayerController> coaches = GetAllCoaches();
         if (IsWingmanMode() || coaches.Count == 0) return;
 
@@ -230,14 +239,16 @@ public partial class MatchZy
         else
         {
             // 【0-GC 優化】：快取 mp_freezetime ConVar 指標
+#pragma warning disable CS0618
             _cvCoachMpFreezeTime ??= ConVar.Find("mp_freezetime");
+#pragma warning restore CS0618
             int freezeTime = _cvCoachMpFreezeTime is not null ? _cvCoachMpFreezeTime.GetPrimitiveValue<int>() : 15;
             killDelay = Math.Max(0.5f, freezeTime - 1.0f);
         }
         coachKillTimer = AddTimer(killDelay, _killCoachesAction ??= KillCoaches);
 
         int coachIdx = 0;
-        
+
         foreach (CCSPlayerController coach in coaches)
         {
             if (coach is null || !IsPlayerValid(coach)) continue;
@@ -248,11 +259,11 @@ public partial class MatchZy
             AddTimer(0.1f, () => HandleCoachTeam(capturedCoach));
             ResetCoachStats(capturedCoach);
 
-            int currentIdx = coachIdx; 
+            int currentIdx = coachIdx;
             Server.NextFrame(() =>
             {
                 if (!IsPlayerValid(capturedCoach)) return;
-                
+
                 SetPlayerInvisible(player: capturedCoach, setWeaponsInvisible: false);
 
                 if (capturedCoach.PlayerPawn.Value is { } pawn)
@@ -294,7 +305,6 @@ public partial class MatchZy
         }
 
         AddTimer(0.15f, _enforceSpawnsAction ??= EnforceCompetitiveSpawns);
-        AddTimer(0.3f, _enforceTeammateColorsAction ??= EnforceCompetitiveTeammateColors);
     }
 
     private bool TryGetBehindTeamCoachSpawn(byte teamNum, int coachIdx, out Position result)
@@ -632,7 +642,7 @@ public partial class MatchZy
 
                     pawn.CommitSuicide(explode: false, force: true);
                 }
-                
+
                 Server.NextFrame(() =>
                 {
                     if (IsPlayerValid(playerController) && playerController.Team != targetTeam)
@@ -674,6 +684,7 @@ public partial class MatchZy
         if (IsWingmanMode() || coaches.Count == 0) return;
 
         // 【0-GC 關鍵熱區優化】：快取 8 個 ConVar 指標，免除買槍結束前 1 秒連續 8 次跨 C++ 搜尋 ConVar
+#pragma warning disable CS0618
         _cvSuicidePenalty ??= ConVar.Find("mp_suicide_penalty");
         _cvKillDefault ??= ConVar.Find("cash_player_killed_enemy_default");
         _cvKillFactor ??= ConVar.Find("cash_player_killed_enemy_factor");
@@ -682,6 +693,7 @@ public partial class MatchZy
         _cvSpecFreezeTime ??= ConVar.Find("spec_freeze_time");
         _cvSpecFreezeTimeLock ??= ConVar.Find("spec_freeze_time_lock");
         _cvSpecFreezeDeathanim ??= ConVar.Find("spec_freeze_deathanim_time");
+#pragma warning restore CS0618
 
         string suicidePenalty = _cvSuicidePenalty is not null ? (GetConvarStringValue(_cvSuicidePenalty) ?? "0") : "0";
         string killDefault = _cvKillDefault is not null ? (GetConvarStringValue(_cvKillDefault) ?? "300") : "300";
@@ -726,7 +738,7 @@ public partial class MatchZy
                     _reusableAbyssOrigin.Y = origin.Y;
                     _reusableAbyssOrigin.Z = origin.Z - 10000.0f;
                     pawn.Teleport(_reusableAbyssOrigin, _abyssPitchAngle, _zeroVelocity);
-                    
+
                     pawn.CommitSuicide(explode: false, force: true);
                 }
             }
