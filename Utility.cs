@@ -535,6 +535,16 @@ namespace MatchZy
                     RemoteLogHeaderValue = matchConfig.RemoteLogHeaderValue
                 };
 
+                // 修正：重置比賽時一併清空倒數、選邊、投降與暫停狀態／冷卻
+                matchStartCountdownTimer?.Kill();
+                matchStartCountdownTimer = null;
+                isCountdownActive = false;
+                CancelSideSelectionTimer();
+                ResetGGVotes();
+                ResetTechPauseCount();
+                ResetTacPauseCount();
+                StopAutoPauseCheck();
+
                 KillPhaseTimers();
                 UpdatePlayersMap();
                 if (warmupCfgRequired)
@@ -590,7 +600,7 @@ namespace MatchZy
                     {
                         playerData[player.UserId.Value] = player;
 
-                        if (!playerReadyStatus.ContainsKey(player.UserId.Value))
+                        if ((player.TeamNum == 2 || player.TeamNum == 3) && !playerReadyStatus.ContainsKey(player.UserId.Value))
                         {
                             playerReadyStatus[player.UserId.Value] = false;
                         }
@@ -730,18 +740,12 @@ namespace MatchZy
             }
         }
 
-        private void CheckLiveRequired()
+       private void CheckLiveRequired()
         {
-            // 關鍵修正：如果已經在倒數中 (matchStartCountdownTimer != null)，
-            // 或者比賽已經開始，就直接跳出，避免重複觸發 StartMatchCountdown
             if (!readyAvailable || matchStarted || matchStartCountdownTimer is not null) return;
 
-            // 拔除 LINQ .Count()
-            int countOfReadyPlayers = 0;
-            foreach (var (key, isReady) in playerReadyStatus)
-            {
-                if (isReady == true) countOfReadyPlayers++;
-            }
+            // 修正：統一使用 GetReadyPlayersCount()，只計入在線 T/CT 非教練選手
+            int countOfReadyPlayers = GetReadyPlayersCount();
             
             bool liveRequired = false;
 
@@ -754,7 +758,18 @@ namespace MatchZy
             }
             else if (minimumReadyRequired == 0)
             {
-                if (countOfReadyPlayers >= connectedPlayers && connectedPlayers > 0)
+                int activeTeamPlayers = 0;
+                foreach (var p in playerData.Values)
+                {
+                    if (p is { IsValid: true, Connected: PlayerConnectedState.Connected } &&
+                        (p.TeamNum == 2 || p.TeamNum == 3) &&
+                        !matchzyTeam1.coach.Contains(p) &&
+                        !matchzyTeam2.coach.Contains(p))
+                    {
+                        activeTeamPlayers++;
+                    }
+                }
+                if (countOfReadyPlayers >= activeTeamPlayers && activeTeamPlayers > 0)
                 {
                     liveRequired = true;
                 }
