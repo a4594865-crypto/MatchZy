@@ -28,16 +28,14 @@ public partial class MatchZy
                 // 1. 如果是在準備階段 (readyAvailable 開啟且比賽還沒開始)
                 if (readyAvailable && !matchStarted)
                 {
-                    // 核心邏輯：如果是觀戰玩家 (TeamNum 1)，自動設為 Ready (true)
-                    // 如果是選手 (TeamNum 2 或 3)，設為 Not Ready (false)
-                    if (player.TeamNum == 1) 
+                    // 修正：觀戰者不佔用準備名額；僅 T/CT 選手設為未準備 (false)
+                    if (player.TeamNum == 2 || player.TeamNum == 3) 
                     {
-                        playerReadyStatus[userId] = true;
-                        Log($"[ReadySystem] 觀戰玩家 {player.PlayerName} 自動設為已準備。");
+                        playerReadyStatus[userId] = false;
                     } 
                     else 
                     {
-                        playerReadyStatus[userId] = false;
+                        playerReadyStatus.Remove(userId);
                     }
                 }
                 else
@@ -71,17 +69,17 @@ public partial class MatchZy
         {
             CCSPlayerController? player = @event.Userid;
 
-            if (!IsPlayerValid(player)) return HookResult.Continue;
+            // 修正：觀戰者或讀取中斷線時 PlayerPawn 可能為 null，改只檢查 Controller 與非 Bot/HLTV
+            if (player is not { IsValid: true, IsBot: false, IsHLTV: false }) return HookResult.Continue;
             
-            // 【修正】：直接使用 is not int 攔截 null
-            if (player!.UserId is not int userId) return HookResult.Continue;
+            if (player.UserId is not int userId) return HookResult.Continue;
 
-            // 【0-GC 優化】：單次雜湊查找完成移除與判斷，免除 ContainsKey + Remove 雙重查找
-            if (playerReadyStatus.Remove(userId))
+            // 修正：以 playerData 為準扣減 connectedPlayers，避免觀戰者不在 playerReadyStatus 時漏扣
+            playerReadyStatus.Remove(userId);
+            if (playerData.Remove(userId))
             {
-                connectedPlayers--;
+                if (connectedPlayers > 0) connectedPlayers--;
             }
-            playerData.Remove(userId);
 
             if (!matchzyTeam1.coach.Remove(player))
             {
