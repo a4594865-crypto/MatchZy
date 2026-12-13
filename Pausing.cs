@@ -201,8 +201,8 @@ public partial class MatchZy
             string sideStr = side == CsTeam.CounterTerrorist ? "CT" : "TERRORIST";
             if (reverseTeamSides != null && reverseTeamSides.TryGetValue(sideStr, out var matchTeam) && matchTeam != null)
             {
-                if (matchzyTeam1 != null && matchTeam.teamName == matchzyTeam1.teamName) return "matchzyTeam1";
-                if (matchzyTeam2 != null && matchTeam.teamName == matchzyTeam2.teamName) return "matchzyTeam2";
+                if (matchTeam == matchzyTeam1) return "matchzyTeam1";
+                if (matchTeam == matchzyTeam2) return "matchzyTeam2";
             }
         }
         catch { }
@@ -281,8 +281,8 @@ public partial class MatchZy
         Team playerMatchTeam = (player.Team == CsTeam.CounterTerrorist) ? reverseTeamSides["CT"] : reverseTeamSides["TERRORIST"];
         
         string teamKey = "";
-        if (matchzyTeam1 != null && playerMatchTeam.teamName == matchzyTeam1.teamName) teamKey = "matchzyTeam1";
-        else if (matchzyTeam2 != null && playerMatchTeam.teamName == matchzyTeam2.teamName) teamKey = "matchzyTeam2";
+        if (playerMatchTeam == matchzyTeam1) teamKey = "matchzyTeam1";
+        else if (playerMatchTeam == matchzyTeam2) teamKey = "matchzyTeam2";
         else teamKey = playerMatchTeam.teamName; 
 
         if (string.IsNullOrEmpty(teamKey)) return;
@@ -422,8 +422,8 @@ public partial class MatchZy
         Team playerMatchTeam = (player.Team == CsTeam.CounterTerrorist) ? reverseTeamSides["CT"] : reverseTeamSides["TERRORIST"];
         
         string teamKey = "";
-        if (matchzyTeam1 != null && playerMatchTeam.teamName == matchzyTeam1.teamName) teamKey = "matchzyTeam1";
-        else if (matchzyTeam2 != null && playerMatchTeam.teamName == matchzyTeam2.teamName) teamKey = "matchzyTeam2";
+        if (playerMatchTeam == matchzyTeam1) teamKey = "matchzyTeam1";
+        else if (playerMatchTeam == matchzyTeam2) teamKey = "matchzyTeam2";
         else teamKey = playerMatchTeam.teamName; 
 
         if (string.IsNullOrEmpty(teamKey)) return;
@@ -547,6 +547,8 @@ public partial class MatchZy
 
     public void HandleUntCommand(CCSPlayerController player)
     {
+        if (player.TeamNum != 2 && player.TeamNum != 3) return;
+
         if (tacPauseAutoUnpauseTimer is not null)
         {
             PrintToPlayerChat(player, $" 目 前 為 {ChatColors.Green}戰術暫停{ChatColors.Default}，請 雙 方 輸 入 {ChatColors.Orange}.unp{ChatColors.Default} 來 解 除");
@@ -581,6 +583,8 @@ public partial class MatchZy
 
     public void HandleUnpCommand(CCSPlayerController player)
     {
+        if (player.TeamNum != 2 && player.TeamNum != 3) return;
+
         if (techPauseAutoUnpauseTimer is not null)
         {
             PrintToPlayerChat(player, $" 目 前 為 {ChatColors.Green}技術暫停{ChatColors.Default}，請 雙 方 輸 入 {ChatColors.Orange}.unt{ChatColors.Default} 來 解 除");
@@ -871,8 +875,8 @@ public partial class MatchZy
         Team matchTeam = (team == CsTeam.CounterTerrorist) ? reverseTeamSides["CT"] : reverseTeamSides["TERRORIST"];
         
         string teamKey = "";
-        if (matchzyTeam1 != null && matchTeam.teamName == matchzyTeam1.teamName) teamKey = "matchzyTeam1";
-        else if (matchzyTeam2 != null && matchTeam.teamName == matchzyTeam2.teamName) teamKey = "matchzyTeam2";
+        if (matchTeam == matchzyTeam1) teamKey = "matchzyTeam1";
+        else if (matchTeam == matchzyTeam2) teamKey = "matchzyTeam2";
         else teamKey = matchTeam.teamName; 
 
         if (string.IsNullOrEmpty(teamKey)) return;
