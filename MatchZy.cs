@@ -739,6 +739,11 @@ namespace MatchZy
                                 return HookResult.Handled;
                             }
 
+                            // 觀戰者或未選隊玩家不計入準備，直接放行交給原生邏輯處理
+                            if (chatPlayer.TeamNum != 2 && chatPlayer.TeamNum != 3) {
+                                return HookResult.Continue;
+                            }
+
                             int uid = (int)(chatPlayer.UserId ?? -1);
 
                             // 2. 身分驗證：檢查他是不是「已經準備過」了？
