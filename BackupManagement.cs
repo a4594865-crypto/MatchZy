@@ -183,8 +183,9 @@ namespace MatchZy
 
         public static string ExtractJsonFileName(string input)
         {
-            if (string.IsNullOrEmpty(input)) return string.Empty;
+            if (string.IsNullOrWhiteSpace(input)) return string.Empty;
 
+            input = input.Trim().Trim('"');
             if (!input.Contains('\\') && !input.Contains('/')) return input;
 
             int jsonIndex = input.IndexOf(".json", StringComparison.OrdinalIgnoreCase);
@@ -194,7 +195,8 @@ namespace MatchZy
 
                 if (startIndex >= 0)
                 {
-                    int length = jsonIndex - startIndex + 5;
+                    // 修正：從 startIndex + 1 起算，含 ".json" (5 字元) 總長度應為 jsonIndex - startIndex + 4
+                    int length = jsonIndex - startIndex + 4;
                     if (length > 0 && startIndex + 1 + length <= input.Length)
                     {
                         return input.Substring(startIndex + 1, length);
@@ -233,6 +235,7 @@ namespace MatchZy
             }
 
             var gameRules = GetGameRules();
+            if (gameRules is null) return;
             bool liveSetupRequired = false;
 
             gameRules.CTTimeOutActive = gameRules.TerroristTimeOutActive = false;
@@ -249,7 +252,9 @@ namespace MatchZy
                     }
                 }
 
-                isRoundRestoring = true;
+                // 修正：反序列化前暫存兩隊教練集合，避免 Team.coach ([JsonIgnore]) 被洗空導致教練變回 6v5 選手
+                HashSet<CCSPlayerController> savedTeam1Coaches = matchzyTeam1.coach;
+                HashSet<CCSPlayerController> savedTeam2Coaches = matchzyTeam2.coach;
 
                 if (backupData.TryGetValue("matchid", out var matchId))
                 {
@@ -267,15 +272,18 @@ namespace MatchZy
                 if (backupData.TryGetValue("team1", out var team1config))
                 {
                     matchzyTeam1 = Newtonsoft.Json.JsonConvert.DeserializeObject<Team>(team1config)!;
+                    matchzyTeam1.coach = savedTeam1Coaches;
                 }
                 if (backupData.TryGetValue("team2", out var team2config))
                 {
                     matchzyTeam2 = Newtonsoft.Json.JsonConvert.DeserializeObject<Team>(team2config)!;
+                    matchzyTeam2.coach = savedTeam2Coaches;
                 }
                 if (backupData.TryGetValue("team1_side", out var team1Side))
                 {
                     if (team1Side == "CT")
                     {
+                        teamSides.Clear();
                         teamSides[matchzyTeam1] = "CT";
                         reverseTeamSides["CT"] = matchzyTeam1;
                         teamSides[matchzyTeam2] = "TERRORIST";
@@ -283,6 +291,7 @@ namespace MatchZy
                     }
                     else if (team1Side == "TERRORIST")
                     {
+                        teamSides.Clear();
                         teamSides[matchzyTeam1] = "TERRORIST";
                         reverseTeamSides["TERRORIST"] = matchzyTeam1;
                         teamSides[matchzyTeam2] = "CT";
@@ -325,6 +334,9 @@ namespace MatchZy
                 
                 if (backupData.TryGetValue("valve_backup", out var valveBackup))
                 {
+                    // 修正：確認即將載入備份才開啟 isRoundRestoring，避免提前 return 導致旗標永久卡死
+                    isRoundRestoring = true;
+
                     string tempFileName = fileName.Replace(".json", ".txt");
                     if (backupData.TryGetValue("round", out var roundNumber))
                     {
@@ -358,16 +370,25 @@ namespace MatchZy
             }
             catch (Exception e)
             {
+                isRoundRestoring = false;
                 Log($"[RestoreRoundBackup FATAL] An error occurred: {e.Message}");
                 return;
             }
 
             PrintToAllChat(Localizer["matchzy.restore.restoredsuccessfully", fileName]);
+            stopData["ct"] = false;
+            stopData["t"] = false;
+
             if (pauseAfterRoundRestore)
             {
+                // 修正：停止其他進行中的暫停計時器並歸零 unpauseData，避免殘留同意狀態導致單邊解開暫停
+                KillTechPauseTimer();
+                KillTacPauseTimer();
+                StopAutoPauseCheck();
+                unpauseData["ct"] = false;
+                unpauseData["t"] = false;
+
                 Server.ExecuteCommand("mp_pause_match;");
-                stopData["ct"] = false;
-                stopData["t"] = false;
                 isPaused = true;
                 unpauseData["pauseTeam"] = "RoundRestore";
                 pausedStateTimer ??= AddTimer(chatTimerDelay, SendPausedStateMessage, TimerFlags.REPEAT);
@@ -405,16 +426,12 @@ namespace MatchZy
                 string t2Side = teamSides[matchzyTeam2];
                 int t2SeriesScore = matchzyTeam2.seriesScore;
 
-                // 移除危險的 .First()，改用安全的遍歷與模式匹配
+                // 【0-GC 優化】：直接取用已快取的 GetGameRules()，免除每回合全圖掃描 cs_gamerules
                 int tTimeOuts = 0, ctTimeOuts = 0;
-                foreach (var entity in Utilities.FindAllEntitiesByDesignerName<CCSGameRulesProxy>("cs_gamerules"))
+                if (GetGameRules() is { } cachedGameRules)
                 {
-                    if (entity is { GameRules: not null } proxy)
-                    {
-                        tTimeOuts = proxy.GameRules.TerroristTimeOuts;
-                        ctTimeOuts = proxy.GameRules.CTTimeOuts;
-                        break;
-                    }
+                    tTimeOuts = cachedGameRules.TerroristTimeOuts;
+                    ctTimeOuts = cachedGameRules.CTTimeOuts;
                 }
 
                 bool isLoaded = isMatchSetup;
@@ -483,8 +500,11 @@ namespace MatchZy
 
                         await File.WriteAllTextAsync(jsonFilePath, defaultJson);
 
-                        // 上傳備份
-                        await UploadFileAsync(jsonFilePath, bUploadURL, bUploadHeaderKey, bUploadHeaderValue, currentMatchId, currentMapNumber, roundNumber);
+                        // 上傳備份（僅在有設定上傳網址時才執行）
+                        if (!string.IsNullOrEmpty(bUploadURL))
+                        {
+                            await UploadFileAsync(jsonFilePath, bUploadURL, bUploadHeaderKey, bUploadHeaderValue, currentMatchId, currentMapNumber, roundNumber);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -540,8 +560,8 @@ namespace MatchZy
                     }
                 }
 
-                // 【0-GC 優化】：消除 filePath.Split("/")[^1] 產生的 string[] 陣列垃圾
-                int lastSlash = filePath.LastIndexOf('/');
+                // 【0-GC 優化】：使用 LastIndexOfAny 同時相容 Windows 反斜線 '\' 與 Linux 斜線 '/'
+                int lastSlash = filePath.LastIndexOfAny(_pathSeparators);
                 string fileNameOnly = lastSlash >= 0 ? filePath[(lastSlash + 1)..] : filePath;
 
                 info = $"{fileNameOnly} {backupData["timestamp"]} {backupData["team1_name"]} {backupData["team2_name"]} {backupData["map_name"]} {backupData["team1_score"]} {backupData["team2_score"]}";
