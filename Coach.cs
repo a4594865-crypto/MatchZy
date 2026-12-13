@@ -32,6 +32,7 @@ public partial class MatchZy
     private readonly List<CCSPlayerController> _reusableNeedColor = new(16);
 
     private CCSGameRulesProxy? _cachedCoachGameRulesProxy = null;
+    private string _lastCoachSpawnsMap = "";
 
     private ConVar? _cvCoachMpFreezeTime = null;
     private ConVar? _cvSuicidePenalty = null;
@@ -54,11 +55,11 @@ public partial class MatchZy
         _cachedAllCoaches.Clear();
         foreach (var coach in matchzyTeam1.coach)
         {
-            _cachedAllCoaches.Add(coach);
+            if (coach is { IsValid: true }) _cachedAllCoaches.Add(coach);
         }
         foreach (var coach in matchzyTeam2.coach)
         {
-            _cachedAllCoaches.Add(coach);
+            if (coach is { IsValid: true }) _cachedAllCoaches.Add(coach);
         }
 
         return _cachedAllCoaches;
@@ -86,8 +87,7 @@ public partial class MatchZy
     {
         if (coach is null || !IsPlayerValid(coach)) return;
 
-        CsTeam currentCoachTeam = GetCoachTeam(coach);
-        string targetTag = currentCoachTeam == CsTeam.CounterTerrorist ? " 教 練 " : " 教 練 ";
+        const string targetTag = " 教 練 ";
 
         if (coach.Clan != targetTag)
         {
@@ -111,13 +111,16 @@ public partial class MatchZy
             return;
         }
 
-        // 【0-GC 優化】：使用安全快取取得 GameRules，免除全圖實體掃描
-        CCSGameRules? gameRules = GetCoachCachedGameRules();
-        if ((isMatchLive || isKnifeRound) && gameRules is { FreezePeriod: false, WarmupPeriod: false })
+        // 修正：與 .uncoach 規則對齊，進入倒數／刀局／選邊／正賽後禁止切換教練，避免賽中造成 4v5 或漏殺未隱形
+        if (matchStarted || isMatchLive || isCountdownActive || isKnifeRound || isSideSelectionPhase)
         {
-            PrintToPlayerChat(player, $" 回 合 進 行 中，無 法 切 換 為 {ChatColors.Green}教 練 身 分{ChatColors.Default}");
+            PrintToPlayerChat(player, $" 比 賽 已 開 始，無 法 切 換 為 {ChatColors.Green}教 練 身 分{ChatColors.Default}");
             return;
         }
+
+        // 修正：檢查前先清除失效幽靈物件，防止異常斷線殘留卡死教練名額
+        matchzyTeam1.coach.RemoveWhere(c => c is null || !c.IsValid);
+        matchzyTeam2.coach.RemoveWhere(c => c is null || !c.IsValid);
 
         if (matchzyTeam1.coach.Contains(player) || matchzyTeam2.coach.Contains(player))
         {
@@ -153,13 +156,6 @@ public partial class MatchZy
             return;
         }
 
-        byte wantedTeam = normalizedSide == "t" ? (byte)CsTeam.Terrorist : (byte)CsTeam.CounterTerrorist;
-        if (matchStarted && player.TeamNum != wantedTeam)
-        {
-            PrintToPlayerChat(player, $" 比 賽 進 行 中，僅 擔 任 {ChatColors.Green}自己所屬隊伍{ChatColors.Default} 教 練");
-            return;
-        }
-
         Team matchZyCoachTeam;
         if (normalizedSide == "t")
         {
@@ -170,6 +166,8 @@ public partial class MatchZy
             matchZyCoachTeam = reverseTeamSides.TryGetValue("CT", out var ctTeam) ? ctTeam : matchzyTeam1;
         }
 
+        matchZyCoachTeam.coach.RemoveWhere(c => c is null || !c.IsValid);
+
         if (matchZyCoachTeam.coach.Count >= 1)
         {
             PrintToPlayerChat(player, $" 該 隊 已 經 有 {ChatColors.Green}教 練{ChatColors.Default} 了，每隊僅限 1 名教練");
@@ -178,9 +176,10 @@ public partial class MatchZy
 
         matchZyCoachTeam.coach.Add(player);
 
+        // 修正：將教練徹底移出準備名單，避免殘留在 playerReadyStatus
         if (player.UserId is int uid)
         {
-            playerReadyStatus[uid] = false;
+            playerReadyStatus.Remove(uid);
         }
 
         if (player.InGameMoneyServices is not null) player.InGameMoneyServices.Account = 0;
@@ -217,9 +216,8 @@ public partial class MatchZy
         }
         if (anySpawnsEmpty) GetSpawns();
 
-        if (coachSpawns.Count == 0 ||
-            !coachSpawns.TryGetValue((byte)CsTeam.CounterTerrorist, out var ctSpawns) || ctSpawns.Count == 0 ||
-            !coachSpawns.TryGetValue((byte)CsTeam.Terrorist, out var tSpawns) || tSpawns.Count == 0)
+        // 修正：每張地圖僅讀取一次教練座標 JSON，避免沒有 JSON 的地圖每回合重複讀硬碟
+        if (_lastCoachSpawnsMap != Server.MapName)
         {
             GetCoachSpawns();
         }
@@ -236,7 +234,7 @@ public partial class MatchZy
             int freezeTime = _cvCoachMpFreezeTime is not null ? _cvCoachMpFreezeTime.GetPrimitiveValue<int>() : 15;
             killDelay = Math.Max(0.5f, freezeTime - 1.0f);
         }
-        coachKillTimer ??= AddTimer(killDelay, _killCoachesAction ??= KillCoaches);
+        coachKillTimer = AddTimer(killDelay, _killCoachesAction ??= KillCoaches);
 
         int coachIdx = 0;
         
@@ -534,45 +532,51 @@ public partial class MatchZy
         coach.RemoveWeapons();
     }
 
-    // 已替換為 Coach原官方.cs 的 C4 處理方式
-    public void TransferCoachBomb(CCSPlayerController coach) {
-        if (coach is null || coach.TeamNum != (byte)CsTeam.Terrorist) return; 
+    // 修正：改放 Server.NextFrame 並重新驗證實體，避免剛發包瞬間同步移除造成 C4 遺失
+    public void TransferCoachBomb(CCSPlayerController coach)
+    {
+        if (coach is null || !IsPlayerValid(coach) || coach.TeamNum != (byte)CsTeam.Terrorist) return;
 
-        if (coach.PlayerPawn.Value?.WeaponServices?.MyWeapons is not { } weapons) return;
-
-        CBasePlayerWeapon? bomb = null;
-        
-        foreach (var weapon in weapons)
+        CCSPlayerController capturedCoach = coach;
+        Server.NextFrame(() =>
         {
-            if (weapon.Value is { IsValid: true, DesignerName: "weapon_c4" } c4)
+            if (!IsPlayerValid(capturedCoach) || capturedCoach.TeamNum != (byte)CsTeam.Terrorist) return;
+            if (capturedCoach.PlayerPawn.Value?.WeaponServices?.MyWeapons is not { } weapons) return;
+
+            CBasePlayerWeapon? bomb = null;
+
+            foreach (var weapon in weapons)
             {
-                bomb = c4;
-                break;
+                if (weapon.Value is { IsValid: true, DesignerName: "weapon_c4" } c4)
+                {
+                    bomb = c4;
+                    break;
+                }
             }
-        }
 
-        if (bomb is null) return; 
+            if (bomb is null) return;
 
-        CCSPlayerController? target = null;
-        bool hasTerroristTeamMapping = reverseTeamSides.TryGetValue("TERRORIST", out var terroristTeam);
-        
-        foreach (var p in Utilities.GetPlayers())
-        {
-            if (p is not null && IsPlayerValid(p) &&
-                (!hasTerroristTeamMapping || !terroristTeam!.coach.Contains(p)) && 
-                p.TeamNum == (byte)CsTeam.Terrorist && 
-                p.PawnIsAlive)
+            CCSPlayerController? target = null;
+            bool hasTerroristTeamMapping = reverseTeamSides.TryGetValue("TERRORIST", out var terroristTeam);
+
+            foreach (var p in Utilities.GetPlayers())
             {
-                target = p;
-                break;
+                if (p is not null && IsPlayerValid(p) &&
+                    (!hasTerroristTeamMapping || !terroristTeam!.coach.Contains(p)) &&
+                    p.TeamNum == (byte)CsTeam.Terrorist &&
+                    p.PawnIsAlive)
+                {
+                    target = p;
+                    break;
+                }
             }
-        }
 
-        if (target is null) return; 
+            if (target is null) return;
 
-        Log($"[EventPlayerGivenC4 INFO] Transferred bomb from {coach.PlayerName} (Coach) to {target.PlayerName}.");
-        bomb.Remove();
-        target.GiveNamedItem("weapon_c4");
+            Log($"[EventPlayerGivenC4 INFO] Transferred bomb from {capturedCoach.PlayerName} (Coach) to {target.PlayerName}.");
+            bomb.Remove();
+            target.GiveNamedItem("weapon_c4");
+        });
     }
 
     public CsTeam GetCoachTeam(CCSPlayerController coach)
@@ -650,7 +654,22 @@ public partial class MatchZy
 
     private void KillCoaches()
     {
-        if (isPaused || IsTacticalTimeoutActive()) return;
+        // 防護：若比賽已結束或退回熱身，立即終止不再重試
+        if (!matchStarted || isWarmup)
+        {
+            coachKillTimer = null;
+            return;
+        }
+
+        // 修正：買槍凍結期間若處於暫停，每 1 秒重試直到暫停解除，避免當回合漏殺教練
+        if (isPaused || IsTacticalTimeoutActive())
+        {
+            coachKillTimer?.Kill();
+            coachKillTimer = AddTimer(1.0f, _killCoachesAction ??= KillCoaches);
+            return;
+        }
+
+        coachKillTimer = null;
         HashSet<CCSPlayerController> coaches = GetAllCoaches();
         if (IsWingmanMode() || coaches.Count == 0) return;
 
@@ -677,10 +696,16 @@ public partial class MatchZy
 
         AddTimer(0.1f, () =>
         {
+            bool skippedDueToPause = false;
+
             foreach (var coach in GetAllCoaches())
             {
                 if (coach is null || !IsPlayerValid(coach) || !coach.PawnIsAlive) continue;
-                if (isPaused || IsTacticalTimeoutActive()) continue;
+                if (isPaused || IsTacticalTimeoutActive())
+                {
+                    skippedDueToPause = true;
+                    continue;
+                }
 
                 if (coach.PlayerPawn.Value is { } pawn && pawn.CBodyComponent?.SceneNode is { AbsOrigin: { } origin })
                 {
@@ -706,6 +731,12 @@ public partial class MatchZy
                 }
             }
 
+            if (skippedDueToPause && matchStarted && !isWarmup)
+            {
+                coachKillTimer?.Kill();
+                coachKillTimer = AddTimer(1.0f, _killCoachesAction ??= KillCoaches);
+            }
+
             AddTimer(0.2f, () =>
             {
                 Server.ExecuteCommand($"mp_suicide_penalty {suicidePenalty}; cash_player_killed_enemy_default {killDefault}; cash_player_killed_enemy_factor {killFactor}; cash_team_bonus_shorthanded {bonusShort}; cash_team_loser_bonus_shorthanded {loserShort}; spec_freeze_time {specFreezeTime}; spec_freeze_time_lock {specFreezeTimeLock}; spec_freeze_deathanim_time {specFreezeDeathanim};");
@@ -721,6 +752,7 @@ public partial class MatchZy
     private void GetCoachSpawns()
     {
         coachSpawns = GetEmptySpawnsData();
+        _lastCoachSpawnsMap = Server.MapName;
         try
         {
             string spawnsConfigPath = Path.Combine(ModuleDirectory, "spawns", "coach", $"{Server.MapName}.json");
