@@ -71,6 +71,7 @@ namespace MatchZy
         {
             if (player is null) return;
             if (matchzyTeam1.coach.Contains(player) || matchzyTeam2.coach.Contains(player)) return;
+            if ((!isMatchSetup || matchConfig.MinSpectatorsToReady == 0) && player.TeamNum != 2 && player.TeamNum != 3) return;
             Log($"[!ready command] Sent by: {player.UserId} readyAvailable: {readyAvailable} matchStarted: {matchStarted}");
             if (readyAvailable && !matchStarted)
             {
@@ -101,6 +102,7 @@ namespace MatchZy
         {
             if (player is null) return;
             if (matchzyTeam1.coach.Contains(player) || matchzyTeam2.coach.Contains(player)) return;
+            if ((!isMatchSetup || matchConfig.MinSpectatorsToReady == 0) && player.TeamNum != 2 && player.TeamNum != 3) return;
             Log($"[!unready command] {player.UserId}");
             if (readyAvailable && !matchStarted)
             {
@@ -809,7 +811,7 @@ namespace MatchZy
         private readonly Dictionary<CsTeam, int> ggTimerSeconds = new(); 
         
         // ▼▼▼ 新增：紀錄隊伍最後一次投票失敗的時間，用來計算 3 分鐘冷卻 ▼▼▼
-        private readonly Dictionary<CsTeam, DateTime> lastFailedGGVote = new();
+        private readonly Dictionary<Team, DateTime> lastFailedGGVote = new();
 
         // 本地宣告教練檢查，解決跨檔案 private 存取限制
         private bool IsPlayerCoach(CCSPlayerController? player)
@@ -860,8 +862,11 @@ namespace MatchZy
             var playerTeam = player.Team;
             if (playerTeam != CsTeam.Terrorist && playerTeam != CsTeam.CounterTerrorist) return;
 
-            // ▼▼▼ 神級防護 2：失敗冷卻時間 (3 分鐘防洗頻) ▼▼▼
-            if (lastFailedGGVote.TryGetValue(playerTeam, out DateTime lastFailedTime))
+            string sideKey = playerTeam == CsTeam.CounterTerrorist ? "CT" : "TERRORIST";
+            Team? playerMatchTeam = reverseTeamSides.TryGetValue(sideKey, out var mt) ? mt : null;
+
+            // ▼▼▼ 神級防護 2：失敗冷卻時間 (3 分鐘防洗頻，跟隨隊伍實體不因半場換邊錯位) ▼▼▼
+            if (playerMatchTeam != null && lastFailedGGVote.TryGetValue(playerMatchTeam, out DateTime lastFailedTime))
             {
                 var timePassed = DateTime.Now - lastFailedTime;
                 if (timePassed.TotalMinutes < 3)
@@ -992,7 +997,7 @@ namespace MatchZy
                         ggTimerSeconds[playerTeam] = 0;
                         
                         // ▼ 投票失敗時，記錄失敗時間，該隊伍進入 3 分鐘冷卻期 ▼
-                        lastFailedGGVote[playerTeam] = DateTime.Now;
+                        if (playerMatchTeam != null) lastFailedGGVote[playerMatchTeam] = DateTime.Now;
                     }
                 }, TimerFlags.REPEAT); 
             }
