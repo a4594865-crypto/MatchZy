@@ -295,7 +295,7 @@ namespace MatchZy
                     if (IsPostGamePhase()) return; 
                     if (isMatchSetup || mapReloadRequired) return;
 
-                    bool isGhostMatch = (!isWarmup && (isMatchLive || isKnifeRequired));
+                    bool isGhostMatch = (!isWarmup && (isMatchLive || isKnifeRound));
                     bool isStuckInSideSelection = isSideSelectionPhase;
 
                     if (isGhostMatch || isStuckInSideSelection)
