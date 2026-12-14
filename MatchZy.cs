@@ -702,7 +702,7 @@ namespace MatchZy
                         var chatPlayer = GetChatPlayerFromEventUserId(currentEventUserId);
                         if (chatPlayer != null && chatPlayer.IsValid) {
                             if (isMatchSetup) {
-                                chatPlayer.PrintToChat($"{chatPrefix} 正 式 比 賽 (BO1/BO3) 期 間，禁 止 發 起 任 有 投 票");
+                                chatPlayer.PrintToChat($"{chatPrefix} 正 式 比 賽 (BO1/BO3) 期 間，禁 止 發 起 任 何 投 票");
                                 chatPlayer.PrintToCenter("正 式 比 賽 期 間 ， 禁 止 發 起 投 票");
                             } else {
                                 chatPlayer.PrintToChat($"{chatPrefix} 比 賽 進 行 中 ，禁 止 發 起 任 何 投 票");
